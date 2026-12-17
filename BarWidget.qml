@@ -39,6 +39,7 @@ BarWidget {
 
   readonly property string label: {
     if (vertical) return ""
+    if (status === "disabled") return strings.t("label.disabled")
     if (status === "setup") return strings.t("label.setup")
     return language === "" ? "" : language.toUpperCase()
   }
@@ -53,6 +54,10 @@ BarWidget {
   readonly property string tooltip: {
     if (missing) return fill("state.missing", command)
     var lines = [strings.t("state." + status)]
+    if (status === "disabled") {
+      lines.push("", strings.t("hint.enable"), strings.t("hint.menu"))
+      return lines.join("\n")
+    }
     if (status === "setup") {
       lines.push("", strings.t("hint.setup"), strings.t("hint.menu"))
       return lines.join("\n")
@@ -137,7 +142,7 @@ BarWidget {
     slotSize: root.label === "" ? Style.bar.iconSlot
       : Style.bar.iconSlot + labelMetrics.advanceWidth + Style.space(4)
     active: root.status === "recording" || root.status === "error"
-    dimmed: root.status === "setup" || root.missing
+    dimmed: root.status === "disabled" || root.status === "setup" || root.missing
     tooltipText: root.tooltip
     iconComponent: Component {
       Item {
@@ -152,10 +157,11 @@ BarWidget {
     }
     onPressed: function(b) {
       if (b === Qt.RightButton) root.run("menu")
+      else if (b === Qt.LeftButton && root.status === "disabled") root.run("enable")
       else if (b === Qt.LeftButton) root.run(root.status === "setup" ? "setup" : "toggle")
     }
     onWheelMoved: function(delta) {
-      if (root.status === "setup" || wheelGate.running) return
+      if (root.status === "disabled" || root.status === "setup" || wheelGate.running) return
       wheelGate.start()
       root.run(delta > 0 ? "lang next" : "lang prev")
     }

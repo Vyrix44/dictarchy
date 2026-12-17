@@ -126,6 +126,13 @@ The icon switches to the microphone and the language. Instead of the file you ca
 | Right-click | settings menu |
 | Scroll      | next or previous language from `LANGUAGES` |
 
+Right-click and choose **Turn off Dictarchy** to release both hotkeys and discard
+any active recording. The icon stays dimmed and shows **Off** on horizontal bars.
+Left-click it to restore your hotkeys without starting a recording, or choose
+**Turn on Dictarchy** in the menu. The setting persists across restarts.
+The equivalent commands are `dictarchy disable` and `dictarchy enable`.
+An API request already sent can finish, but its pending transcript is discarded.
+
 The settings menu:
 
 | Entry            | What it does |

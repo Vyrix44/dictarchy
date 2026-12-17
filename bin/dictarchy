@@ -29,6 +29,7 @@ readonly ENGINE="${SELF%/bin/*}/hypr/dictarchy.lua"
 readonly OMARCHY_LANGUAGE_FILE="$CONFIG_HOME/omarchy/language"
 
 readonly STATE_DIR="$STATE_HOME/dictarchy"
+readonly DISABLED_FILE="$STATE_DIR/disabled"
 readonly LANG_FILE="$STATE_DIR/language"
 readonly LOG_FILE="$STATE_DIR/dictarchy.log"
 
@@ -116,6 +117,8 @@ declare -A MSG_EN=(
   [key_saved]="API key saved"
   [hypr_errors]="Hyprland did not take the dictarchy hotkeys - see the dictarchy log"
   [disabled]="disabled"
+  [menu_off]="Turn off Dictarchy"
+  [menu_on]="Turn on Dictarchy"
 
   [menu_title]="dictarchy"
   [menu_api_key]="API key"
@@ -225,6 +228,8 @@ declare -A MSG_DE=(
   [key_saved]="API-Key gespeichert"
   [hypr_errors]="Hyprland hat die dictarchy-Tasten nicht übernommen – siehe dictarchy-Log"
   [disabled]="deaktiviert"
+  [menu_off]="Dictarchy ausschalten"
+  [menu_on]="Dictarchy einschalten"
 
   [menu_title]="dictarchy"
   [menu_api_key]="API-Key"
@@ -691,6 +696,7 @@ set_state() {  # caller holds the lock
 # Effective state as seen by status/start/toggle: stale entries are ignored.
 effective_state() {
   local raw pid age
+  if [[ -e $DISABLED_FILE ]]; then echo disabled; return 0; fi
   raw=$(read_file "$STATE_FILE")
   case $raw in
     recording)
@@ -785,7 +791,7 @@ stop_recorder() {  # PID
 do_start_locked() {  # PTT_FLAG
   local ptt=$1 sid pid secs
   case $(effective_state) in
-    recording)
+    disabled|recording)
       release_lock
       return 0 ;;
     transcribing)
@@ -898,6 +904,7 @@ compress_audio() {  # WAV BASE - prints the file to upload (FLAC when ffmpeg wor
 
 do_stop_locked() {  # PTT_FLAG
   local ptt=$1 start_ms dur_ms job
+  if [[ -e $DISABLED_FILE ]]; then release_lock; return 0; fi
   if [[ $(read_file "$STATE_FILE") != recording ]]; then
     # A push-to-talk release that arrives before its press: remember it, so the
     # late start does not leave a recording running (see do_start_locked).
@@ -949,6 +956,7 @@ do_stop_locked() {  # PTT_FLAG
   job=$(compress_audio "$job" "$RUN_DIR/job-$$")
 
   cleanup_session
+  echo "job-$$" > "$SESSION_FILE"
   set_state transcribing
   log_line "stop: recording ${dur_ms} ms, transcribing"
   release_lock
@@ -1081,8 +1089,11 @@ deliver_text() {  # TEXT - writes to the clipboard and/or types it
 
 process_job() {  # JOB_FILE AUDIO_MS
   local rc=0
+  [[ $(read_file "$SESSION_FILE") == "job-$$" ]] || return 0
   log_line "job audio_ms=$2"
   transcribe "$1" || rc=$?
+  # Switching off invalidates this job even if already switched back on.
+  if [[ $(read_file "$SESSION_FILE") != "job-$$" ]]; then return 0; fi
   case $rc in
     0)
       if [[ -z $TRANSCRIPT ]]; then
@@ -1136,6 +1147,11 @@ lua_string() {  # prints a double-quoted Lua string literal
 # The keys from the config as a Lua table for dictarchy_hotkeys.apply. The
 # engine decides how each key is bound (see hypr/dictarchy.lua).
 hotkeys_spec() {
+  # An empty plan releases both keys while preserving the service owner.
+  if [[ -e $DISABLED_FILE ]]; then
+    printf '{ command = %s }' "$(lua_string "$(shell_quote "$SELF")")"
+    return 0
+  fi
   printf '{ command = %s, ptt = { mods = %s, key = %s }, toggle = { mods = %s, key = %s } }' \
     "$(lua_string "$(shell_quote "$SELF")")" \
     "$(lua_string "$PTT_MODS")" "$(lua_string "$PTT_KEY")" \
@@ -1241,6 +1257,7 @@ cmd_bindings() {  # [--owner TOKEN] [--clear]
   if apply_bindings "$owner"; then
     log_line "hotkeys applied"
     if [[ -t 1 ]]; then
+      if [[ -e $DISABLED_FILE ]]; then echo "Hotkeys off"; return 0; fi
       local ptt toggle
       ptt=$(combo_label "$PTT_MODS" "$PTT_KEY")
       toggle=$(combo_label "$TOGGLE_MODS" "$TOGGLE_KEY")
@@ -1486,13 +1503,37 @@ toggle_overlay() {
   notify_user "$(t overlay_set "$(t "overlay_$OVERLAY")")"
 }
 
+set_power() {
+  ensure_dirs
+  acquire_lock
+  if [[ $1 == disable ]]; then
+    : > "$DISABLED_FILE"
+    if [[ $(read_file "$STATE_FILE") == recording ]]; then
+      stop_recorder "$(read_file "$PID_FILE")"
+    fi
+    discard_recording
+    rm -f -- "$RELEASED_FILE"
+  else
+    rm -f -- "$DISABLED_FILE"
+  fi
+  release_lock
+  refresh_bar
+  if hypr_running; then cmd_bindings; fi
+}
+
 cmd_menu() {
   have omarchy-menu-select || { notify_user -f "$(t err_no_menu)"; die "omarchy-menu-select not found"; }
-  local ptt toggle
+  local ptt toggle power
   while :; do
+    if [[ -e $DISABLED_FILE ]]; then
+      power=$(row "$ICON_OK" "$(t menu_on)")
+    else
+      power=$(row "$ICON_OFF" "$(t menu_off)")
+    fi
     ptt=$(combo_label "$PTT_MODS" "$PTT_KEY"); [[ -n $ptt ]] || ptt=$(t disabled)
     toggle=$(combo_label "$TOGGLE_MODS" "$TOGGLE_KEY"); [[ -n $toggle ]] || toggle=$(t disabled)
     menu_pick "$(t menu_title)" \
+      "$power" \
       "$(row "$ICON_KEY" "$(t menu_api_key)" "$(key_subtext)")" \
       "$(row "$ICON_LANG" "$(t menu_language)" "$(language_label "$(current_language)")")" \
       "$(row "$ICON_MIC" "$(t menu_ptt)" "$ptt")" \
@@ -1503,6 +1544,8 @@ cmd_menu() {
       "$(row "$ICON_LOG" "$(t menu_log)" "${LOG_FILE/#$HOME/\~}")" || return 0
 
     case $MENU_CHOICE in
+      "$(t menu_off)") set_power disable; return 0 ;;
+      "$(t menu_on)") set_power enable; return 0 ;;
       "$(t menu_api_key)") open_terminal "$(t kp_title)" "$SELF" key; return 0 ;;
       "$(t menu_test)") open_terminal "$(t t_title)" "$SELF" test; return 0 ;;
       "$(t menu_log)") cmd_log; return 0 ;;
@@ -1686,11 +1729,13 @@ run_test() {
 
   read -r -p "$(t t_record_prompt "$TEST_RECORD_SECONDS")" _ || return 0
   ensure_dirs
+  [[ ! -e $DISABLED_FILE ]] || return 0
   wav="$RUN_DIR/test-$$.wav"
   echo "$(t t_recording)"
   pid=$(start_recorder "$wav")
   sleep "$TEST_RECORD_SECONDS"
   stop_recorder "$pid"
+  [[ ! -e $DISABLED_FILE ]] || return 0
   if [[ ! -s $wav ]]; then
     echo "$(t no_audio)"
     return 0
@@ -1849,6 +1894,8 @@ Recording:
   cancel               stop recording and discard the audio
 
 Settings:
+  disable              turn off dictation and discard any active recording
+  enable               turn dictation back on and restore hotkeys
   menu                 settings menu (right-click on the bar icon)
   setup                enter the API key when none is saved yet, else open the
                        menu (left-click on the bar icon while it shows "setup needed")
@@ -1882,6 +1929,7 @@ main() {
   if (( $# > 0 )); then shift; fi
 
   case $cmd in
+    enable|disable) set_power "$cmd" ;;
     start) cmd_start "$@" ;;
     stop) cmd_stop "$@" ;;
     toggle) cmd_toggle "$@" ;;

@@ -5,7 +5,7 @@
 // still treated as untrusted: only known states and short, plain values pass.
 // Returns null for anything that is not a valid status.
 
-var states = ["idle", "recording", "transcribing", "error", "setup"]
+var states = ["idle", "recording", "transcribing", "error", "setup", "disabled"]
 
 function bounded(value, pattern) {
   if (typeof value !== "string" || value.length > 64) return ""
