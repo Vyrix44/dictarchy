@@ -1,4 +1,7 @@
 {
+  "label.disabled": "Off",
+  "state.disabled": "Dictarchy: Off",
+  "hint.enable": "Left-click: turn on Dictarchy",
   "label.setup": "Setup needed",
   "state.idle": "dictarchy: ready",
   "state.recording": "dictarchy: recording",

@@ -76,6 +76,7 @@ else
   echo AUTH_MISSING >> "$STUB_LOG/curl.log"
 fi
 if [[ "$*" == *"$STUB_EXPECT_KEY"* ]]; then echo KEY_IN_ARGV >> "$STUB_LOG/curl.log"; fi
+while [[ -e $STUB_LOG/pause-response ]]; do sleep 0.05; done
 if [[ -n $out && $out != /dev/null ]]; then printf '%s' "${STUB_BODY:-hello world}" > "$out"; fi
 printf '%s' "${STUB_HTTP_CODE:-200}"
 EOF
@@ -257,6 +258,7 @@ if command -v node >/dev/null 2>&1; then
     const src = fs.readFileSync(process.argv[1], "utf8").replace(/^\.pragma library\s*$/m, "");
     const ctx = {}; vm.createContext(ctx); vm.runInContext(src, ctx);
     const ok = ctx.parse(JSON.stringify({state:"recording",language:"de",ptt:"Control_L",toggle:"SUPER + ALT + D",output:"both",overlay:false}));
+    if (ctx.parse(JSON.stringify({state:"disabled"})).state !== "disabled") process.exit(3);
     const bad = [ "not json", JSON.stringify({state:"pwned"}), JSON.stringify({state:"idle",language:"<img src=x>"}) ].map(ctx.parse);
     if (!ok || ok.state !== "recording" || ok.overlay !== false || ok.language !== "de") process.exit(1);
     if (bad[0] !== null || bad[1] !== null || bad[2].language !== "") process.exit(2);
@@ -635,6 +637,52 @@ echo '-- my own dictarchy.lua' > "$LEGACY_BIND_FILE"
 check "migration: a dictarchy.lua not written by dictarchy is kept" test -e "$LEGACY_BIND_FILE"
 
 # ---------------------------------------------------------------------------
+echo "== turning dictation off and on"
+reset_env
+echo 'PTT_KEY="Control_R"' > "$CFG"
+"$DICT" bindings
+"$DICT" start
+wait_for "$LOGS/pw-record.log"
+menu_answers "Turn off Dictarchy"
+STUB_DICTARCHY_BOUND=1 "$DICT" menu
+check "disabled status persists" test "$(field_of_status state)" = disabled
+check "active recording discarded" test ! -e "$RUN_DIR/recording.wav"
+if [[ -n $LUA ]]; then
+  binds_of_dispatch > "$TMP/binds.txt"
+  check "hotkeys released" grep -qx 'final|0' "$TMP/binds.txt"
+  "$DICT" bindings --owner afterReload
+  binds_of_dispatch > "$TMP/binds.txt"
+  check "hotkeys stay off after reload" grep -qx 'final|0' "$TMP/binds.txt"
+fi
+"$DICT" start --ptt
+"$DICT" stop --ptt
+"$DICT" toggle
+check "disabled shortcuts never open the microphone" test "$(wc -l < "$LOGS/pw-record.log")" = 1
+check "nothing uploaded" test ! -e "$LOGS/curl.log"
+menu_answers "Turn on Dictarchy"
+"$DICT" menu
+check "custom hotkey restored" bash -c "tail -n1 '$DISPATCH_LOG' | grep -q Control_R"
+"$DICT" start
+check "recording works again" test "$(field_of_status state)" = recording
+"$DICT" cancel
+"$DICT" disable
+"$DICT" enable
+check "CLI can resume dictation" test "$(field_of_status state)" = idle
+
+reset_env
+echo 'MIN_DURATION_MS=0' > "$CFG"
+touch "$LOGS/pause-response"
+"$DICT" start
+"$DICT" stop &
+job_pid=$!
+check "transcription started" wait_for "$LOGS/curl.log"
+"$DICT" disable
+"$DICT" enable
+rm -f "$LOGS/pause-response"
+wait "$job_pid"
+check "pending transcript never typed" test ! -e "$LOGS/wtype.log"
+check "pending transcript never copied" test ! -e "$LOGS/wl-copy.log"
+
 echo "== settings menu (stubbed omarchy-menu-select)"
 # ---------------------------------------------------------------------------
 reset_env
