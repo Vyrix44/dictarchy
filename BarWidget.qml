@@ -8,7 +8,7 @@ import "StatusModel.js" as StatusModel
 
 // dictarchy bar icon (the Arch wave mark, see ArchWave.qml).
 //   red while recording or after an error, pulsing while transcribing,
-//   dimmed while setup is needed
+//   dimmed while turned off or while setup is needed
 //   left-click   start/stop dictation, or enter the API key while setup is needed
 //   right-click  settings menu (API key, language, keys, output, test, log)
 //   scroll       next/previous language
@@ -39,7 +39,7 @@ BarWidget {
 
   readonly property string label: {
     if (vertical) return ""
-    if (status === "disabled") return strings.t("label.disabled")
+    if (status === "disabled") return ""   // the dimmed icon says enough
     if (status === "setup") return strings.t("label.setup")
     return language === "" ? "" : language.toUpperCase()
   }
